@@ -57,4 +57,4 @@ jobs:
       - env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create v0.1.0-alpha.1 release/* --repo "$GITHUB_REPOSITORY" --target 6e0cf33d1966c8d1fdc66f079f1b2f3feea339bf --prerelease --latest=false --title "Neko Mod Launcher 0.1.0 · Windows" --notes "Архивная альфа-версия 0.1.0 для Windows x64."
+          gh release create v0.1.0-alpha.1 release/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false --title "Neko Mod Launcher 0.1.0 · Windows" --notes "Архивная альфа-версия 0.1.0 для Windows x64."
