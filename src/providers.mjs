@@ -23,7 +23,7 @@ export class ProviderService {
   }
   async gamebananaGame(game){
     if(game.gamebanana)return game.gamebanana;
-    const params=new URLSearchParams({_nPerpage:'50','_aFilters[Generic_Name]':game.name});
+    const params=new URLSearchParams({_nPerpage:'50','_aFilters[Generic_Name]':`contains,${game.name}`});
     const data=await requestJson(`${GB}/Game/Index?${params}`,{hosts:['gamebanana.com'],cacheMs:3600000});
     const found=(data._aRecords||[]).find(x=>norm(x._sName)===norm(game.name));return found?._idRow;
   }
@@ -57,8 +57,8 @@ export class ProviderService {
     if(source==='thunderstore'){
       const community=await this.community(game);if(!community)return null;
       const params=new URLSearchParams({q:query,page:String(page),ordering:sort==='updated'?'last-updated':'most-downloaded'});
-      const data=await requestJson(`${TS}/api/experimental/frontend/c/${slug(community)}/packages/?${params}`,{hosts:['thunderstore.io']});
-      return {more:data.has_more_pages,mods:(data.packages||[]).map(m=>card(source,`${m.namespace}/${m.package_name}`,m.package_name.replaceAll('_',' '),m.description,{author:m.team_name,downloads:m.download_count,icon:m.image_src,categories:m.categories?.map(c=>c.name||c.slug),url:`${TS}/c/${community}/p/${m.namespace}/${m.package_name}/`,community}))};
+      const data=await requestJson(`${TS}/api/cyberstorm/listing/${slug(community)}/?${params}`,{hosts:['thunderstore.io']});
+      return {total:data.count,more:!!data.next,mods:(data.results||[]).map(m=>card(source,`${m.namespace}/${m.name}`,m.name.replaceAll('_',' '),m.description,{author:m.namespace,downloads:m.download_count,icon:m.icon_url,categories:m.categories?.map(c=>c.name||c.slug),url:`${TS}/c/${community}/p/${m.namespace}/${m.name}/`,community}))};
     }
     if(source==='github'){
       const params=new URLSearchParams({q:`${game.name} ${query} mod in:name,description archived:false`,per_page:'24',page:String(page),sort:'stars',order:'desc'});
@@ -67,7 +67,7 @@ export class ProviderService {
     }
     if(source==='gamebanana'){
       const gameId=await this.gamebananaGame(game);if(!gameId)return null;
-      const params=new URLSearchParams({_nPerpage:'24',_nPage:String(page),'_aFilters[Generic_Game]':String(gameId),...(query?{'_aFilters[Generic_Name]':query}:{})});
+      const params=new URLSearchParams({_nPerpage:'24',_nPage:String(page),'_aFilters[Generic_Game]':String(gameId),...(query?{'_aFilters[Generic_Name]':`contains,${query}`}:{})});
       const data=await requestJson(`${GB}/Mod/Index?${params}`,{hosts:['gamebanana.com']});
       return {total:data._aMetadata?._nRecordCount,more:!data._aMetadata?._bIsComplete,mods:(data._aRecords||[]).filter(m=>!m._bIsObsolete&&m._aGame?._idRow===gameId).map(m=>{const image=m._aPreviewMedia?._aImages?.[0];return card(source,m._idRow,m._sName,m._aRootCategory?._sName,{author:m._aSubmitter?._sName,icon:image?`${image._sBaseUrl}/${image._sFile220||image._sFile}`:m._aGame?._sIconUrl,url:m._sProfileUrl,categories:[m._aRootCategory?._sName].filter(Boolean)});})};
     }

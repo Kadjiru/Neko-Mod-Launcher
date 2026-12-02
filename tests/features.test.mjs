@@ -164,3 +164,13 @@ test('network redirects discard credentials and block unapproved destinations',a
     assert.throws(()=>allowedUrl('http://127.0.0.1/a',['127.0.0.1']));
   }finally{globalThis.fetch=previous;}
 });
+
+test('Thunderstore uses the current paginated API and GameBanana sends name-filter operators',async()=>{
+  const previous=globalThis.fetch;
+  globalThis.fetch=async value=>{const u=new URL(value);
+    if(u.hostname==='thunderstore.io'){assert.equal(u.pathname,'/api/cyberstorm/listing/neko-test/');return Response.json({count:21,next:'next',results:[{namespace:'Cat',name:'Soft_Plugin',description:'Soft',categories:[]}]});}
+    if(u.pathname==='/apiv11/Game/Index'){assert.equal(u.searchParams.get('_aFilters[Generic_Name]'),'contains,Neko Test');return Response.json({_aRecords:[{_idRow:99991,_sName:'Neko Test'}]});}
+    assert.equal(u.searchParams.get('_aFilters[Generic_Name]'),'contains,flower');return Response.json({_aMetadata:{_nRecordCount:1,_bIsComplete:true},_aRecords:[{_idRow:77771,_sName:'Flower',_aGame:{_idRow:99991}}]});
+  };
+  try{const service=new ProviderService({get:async()=>''});const ts=await service.search({id:'neko-test',name:'Neko Test',community:'neko-test'},{source:'thunderstore'});assert.equal(ts.mods[0].id,'Cat/Soft_Plugin');assert.equal(ts.more,true);const gb=await service.search({id:'neko-test',name:'Neko Test'},{source:'gamebanana',query:'flower'});assert.equal(gb.mods[0].id,'77771');}finally{globalThis.fetch=previous;}
+});
