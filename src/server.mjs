@@ -18,6 +18,9 @@ import { ProviderService } from './providers.mjs';
 import { DownloadLibrary } from './downloads.mjs';
 import { AutoUpdater } from './updater.mjs';
 import { VERSION } from './version.mjs';
+import { WindowLifetime } from './window-lifetime.mjs';
+import { abortNetwork } from './network.mjs';
+import { DIRECT_SOURCES } from '../public/direct-sources.js';
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const dataDirectory = process.env.NEKO_DATA_DIR || path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), '.local', 'share'), 'NekoModLauncher');
@@ -30,8 +33,11 @@ const updater=new AutoUpdater(dataDirectory,VERSION,{managed:process.env.NEKO_MA
 const findGame=id=>{const value=manager.definitions().find(g=>g.id===id);if(!value)throw new NekoError('Игра не найдена.');return value;};
 const token = randomBytes(32).toString('hex');
 let origin;
+let desktop=null,closing=false,scanSaving=Promise.resolve();
+const windowLifetime=new WindowLifetime(()=>close());
+const windowTimer=setInterval(()=>windowLifetime.tick(),500);windowTimer.unref();
 const mime = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml','.png':'image/png','.ico':'image/vnd.microsoft.icon' };
-const assets = new Set(['index.html','app.js','enhancements.js','style.css','enhancements.css','hero-neko.png','app-icon.png','app-icon.ico','favicon.svg']);
+const assets = new Set(['index.html','app.js','enhancements.js','scan-view.js','window-lifetime.js','direct-sources.js','style.css','enhancements.css','hero-neko.png','app-icon.png','app-icon.ico','favicon.svg']);
 function send(response, status, payload) { response.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' }); response.end(JSON.stringify(payload)); }
 async function body(request, limit = 128 * 1024 * 1024) {
   const chunks = []; let size = 0;
@@ -39,15 +45,28 @@ async function body(request, limit = 128 * 1024 * 1024) {
   return Buffer.concat(chunks);
 }
 async function jsonBody(request) { try { return JSON.parse((await body(request, 128 * 1024)).toString('utf8')); } catch (e) { if (e instanceof NekoError) throw e; throw new NekoError('Некорректные данные запроса.'); } }
-const server = http.createServer(async (request, response) => {
+const activeRequests=new Set();
+const server=http.createServer((request,response)=>{
+  const task=handleRequest(request,response);activeRequests.add(task);
+  task.finally(()=>activeRequests.delete(task)).catch(error=>console.error(error.message));
+});
+async function handleRequest(request,response){
   try {
     if (closing) return send(response, 503, { error: 'Neko завершает работу.' });
     if (request.headers.host !== new URL(origin).host) return send(response, 403, { error: 'Неверный адрес приложения.' });
     const url = new URL(request.url, origin);
     if (url.pathname.startsWith('/api/')) {
+      if(request.method==='POST'&&url.pathname==='/api/window/close'){
+        const input=JSON.parse((await body(request,2048)).toString('utf8'));
+        const beacon={headers:{...request.headers,'x-neko-token':input.token}};
+        if(!authorized(beacon,origin,token))return send(response,403,{error:'Недействительная сессия окна.'});
+        windowLifetime.detach(input.id);return send(response,200,{closing:true});
+      }
       if (!authorized(request, origin, token)) return send(response, 403, { error: 'Откройте приложение через Neko.exe или Start-Neko.cmd: сессия недействительна.' });
       const route = `${request.method} ${url.pathname}`;
-      if (route === 'GET /api/bootstrap') return send(response, 200, { games:manager.definitions(), sources, adapters, state: manager.snapshot(), version: VERSION, platform: process.platform,credentials:await vault.status(),updater:updater.snapshot() });
+      if(route==='POST /api/window/ping'){const input=await jsonBody(request);return send(response,200,{active:windowLifetime.ping(input.id,input.hidden)});}
+      if(route==='POST /api/window/open'){windowLifetime.expect();return send(response,200,{url:`${origin}/#${token}`,profile:desktop?.profile});}
+      if (route === 'GET /api/bootstrap') return send(response, 200, { games:manager.definitions(), sources, directSources:DIRECT_SOURCES, adapters, state: manager.snapshot(), version: VERSION, platform: process.platform,updater:updater.snapshot() });
       if (route === 'GET /api/state') return send(response, 200, manager.snapshot());
       if(route==='GET /api/catalog')return send(response,200,manager.definitions());
       if(route==='POST /api/game-definition'){
@@ -65,7 +84,7 @@ const server = http.createServer(async (request, response) => {
         const roots=available.filter(d=>!input.drives||input.drives.includes(d.root)).map(d=>d.root);
         if(!roots.length)throw new NekoError('Выбери хотя бы один доступный диск.');
         scanner.start(roots,{maxDepth:input.deep===false?4:9});
-        scanner.promise.then(async()=>{const status=scanner.state.status;if(['completed','cancelled'].includes(status)){scanner.state.status='saving';await manager.discoveries(scanner.state.found.map(detectedDefinition));scanner.state.status=status;}}).catch(()=>{scanner.state.status='error';scanner.state.message='Не удалось сохранить результаты сканирования.';});
+        scanSaving=scanner.promise.then(async()=>{const status=scanner.state.status;if(['completed','cancelled'].includes(status)){scanner.state.status='saving';await manager.discoveries(scanner.state.found.map(detectedDefinition));scanner.state.status=status;}}).catch(()=>{scanner.state.status='error';scanner.state.message='Не удалось сохранить результаты сканирования.';});
         return send(response,200,scanner.snapshot());
       }
       if(route==='POST /api/scan/cancel'){scanner.cancel();return send(response,200,scanner.snapshot());}
@@ -127,20 +146,34 @@ const server = http.createServer(async (request, response) => {
     send(response, known ? 400 : 500, { error: known ? error.message : 'Не удалось выполнить операцию. Файлы не следует менять вручную до проверки журнала.', code: error.code || 'INTERNAL', details: known ? error.details : undefined });
     if (!known) console.error(error.message);
   }
-});
+}
 server.requestTimeout = 120000;
 server.headersTimeout = 15000;
 server.listen(Number(process.env.NEKO_PORT) || 0, '127.0.0.1', async () => {
   origin = `http://127.0.0.1:${server.address().port}`;
   const url = `${origin}/#${token}`;
-  await fs.writeFile(path.join(dataDirectory, 'session.json'), JSON.stringify({ pid: process.pid, port: server.address().port, url }));
   console.log(`Neko Mod Launcher ${VERSION} · ${origin}`);
-  if (process.argv.includes('--open')) await openWindow(url);
+  if(process.argv.includes('--open')){windowLifetime.expect();desktop=await openWindow(url,{directory:dataDirectory,onExit:()=>close()});}
+  await fs.writeFile(path.join(dataDirectory,'session.json'),JSON.stringify({pid:process.pid,port:server.address().port,url,profile:desktop?.profile}));
 });
-async function backgroundUpdate(){if(!manager.state.preferences.autoUpdate)return;const result=await updater.check(manager.state.preferences.updateChannel);if(result.status==='available')await updater.download();}
+async function backgroundUpdate(){if(closing||!manager.state.preferences.autoUpdate)return;const result=await updater.check(manager.state.preferences.updateChannel);if(!closing&&result.status==='available')await updater.download();}
 const firstUpdate=setTimeout(()=>backgroundUpdate().catch(()=>{}),3000);firstUpdate.unref();
 const updateInterval=setInterval(()=>backgroundUpdate().catch(()=>{}),6*60*60*1000);updateInterval.unref();
-let closing = false;
-async function close(code=0) { if (closing) return; closing = true;scanner.cancel();clearTimeout(firstUpdate);clearInterval(updateInterval); await new Promise(resolve => server.close(resolve));await downloads.close(); await manager.close(); process.exit(code); }
+async function close(code=0) {
+  if(closing)return;closing=true;windowLifetime.dispose();clearInterval(windowTimer);
+  scanner.cancel();downloads.beginClose();abortNetwork();clearTimeout(firstUpdate);clearInterval(updateInterval);
+  let exitCode=code;
+  try {
+    const stopped=new Promise(resolve=>server.close(resolve));server.closeAllConnections();
+    await Promise.allSettled([...activeRequests]);
+    scanner.cancel();await Promise.allSettled([downloads.close(),scanSaving,updater.operation].filter(Boolean));
+    await manager.close();await stopped;
+  }catch(error){console.error(error.message);exitCode=code||1;}
+  finally {
+    await desktop?.stop();
+    try{const file=path.join(dataDirectory,'session.json');const data=JSON.parse(await fs.readFile(file,'utf8'));if(data.pid===process.pid)await fs.unlink(file);}catch{}
+    process.exit(exitCode);
+  }
+}
 process.on('SIGINT',()=>close());
 process.on('SIGTERM',()=>close());

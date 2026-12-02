@@ -23,6 +23,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24.22.3'
+      - name: Install DOM test helper
+        run: npm install --no-save --package-lock=false --ignore-scripts linkedom@0.18.12
       - name: Test mod transactions
         run: node --test tests/*.test.mjs
       - name: Read version
@@ -48,6 +50,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Windows credential checks failed.' }
       - name: Diagnose public API connectivity
         run: node scripts/provider-smoke.mjs
+      - name: Verify direct downloads without API keys
+        run: node scripts/check-direct-download.mjs
       - uses: actions/upload-artifact@v4
         with:
           name: Neko-Mod-Launcher-Windows-x64

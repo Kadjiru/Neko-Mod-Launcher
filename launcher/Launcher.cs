@@ -40,7 +40,7 @@ internal static class Launcher
             return;
         }
         bool owner;
-        using (var mutex = new Mutex(true, "Local\\NekoModLauncherDesktop", out owner))
+        using (var mutex = new Mutex(true, MutexName, out owner))
         {
             if (!owner) { OpenSession(); return; }
             tray = new NotifyIcon { Text = "Neko Mod Launcher", Icon = Icon.ExtractAssociatedIcon(System.Reflection.Assembly.GetExecutingAssembly().Location), Visible = true };
@@ -112,10 +112,12 @@ internal static class Launcher
             }
         } catch { return false; }
     }
-    private static string SessionFile { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "NekoModLauncher", "session.json"); } }
+    private static string DataRoot { get { return Environment.GetEnvironmentVariable("NEKO_DATA_DIR") ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"NekoModLauncher"); } }
+    private static string MutexName { get { if(String.IsNullOrEmpty(Environment.GetEnvironmentVariable("NEKO_DATA_DIR")))return "Local\\NekoModLauncherDesktop";using(var hash=SHA256.Create())return "Local\\NekoModLauncherDesktop-"+BitConverter.ToString(hash.ComputeHash(System.Text.Encoding.UTF8.GetBytes(Path.GetFullPath(DataRoot).ToLowerInvariant()))).Replace("-",""); } }
+    private static string SessionFile { get { return Path.Combine(DataRoot,"session.json"); } }
     private static void LaunchUpdate()
     {
-        string updates=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"NekoModLauncher","updates");
+        string updates=Path.Combine(DataRoot,"updates");
         var data=new JavaScriptSerializer().DeserializeObject(File.ReadAllText(Path.Combine(updates,"pending.json"))) as System.Collections.Generic.Dictionary<string,object>;
         string installer=Path.GetFullPath((string)data["installer"]), expected=(string)data["sha256"];
         if(!installer.StartsWith(updates+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase)||!Regex.IsMatch(expected,@"^[a-f0-9]{64}$"))throw new IOException("Неверный путь обновления.");
@@ -137,11 +139,19 @@ internal static class Launcher
         try
         {
             string url = SessionUrl();
+            int hash=url.IndexOf('#');
+            var request=WebRequest.CreateHttp(url.Substring(0,hash)+"api/window/open");
+            request.Proxy=null;request.Method="POST";request.ContentLength=0;request.Timeout=5000;request.Headers["x-neko-token"]=url.Substring(hash+1);
+            System.Collections.Generic.Dictionary<string,object> session;
+            using(var response=request.GetResponse())using(var input=new StreamReader(response.GetResponseStream()))session=new JavaScriptSerializer().DeserializeObject(input.ReadToEnd()) as System.Collections.Generic.Dictionary<string,object>;
+            object value;string profile=session.TryGetValue("profile",out value)?value as string:null;
+            string dataRoot=Path.GetFullPath(DataRoot);
+            if(profile!=null&&!Path.GetFullPath(profile).StartsWith(dataRoot+Path.DirectorySeparatorChar+".browser-",StringComparison.OrdinalIgnoreCase))throw new IOException("Некорректный профиль окна.");
             foreach (string root in new[] { Environment.GetEnvironmentVariable("ProgramFiles(x86)"), Environment.GetEnvironmentVariable("ProgramFiles") })
             {
                 if (String.IsNullOrEmpty(root)) continue;
                 string edge = Path.Combine(root, "Microsoft", "Edge", "Application", "msedge.exe");
-                if (File.Exists(edge)) { Process.Start(new ProcessStartInfo(edge, "--app=" + url + " --window-size=1480,960") { UseShellExecute = true }); return; }
+                if (File.Exists(edge)&&profile!=null) { Process.Start(new ProcessStartInfo(edge, "--user-data-dir=\""+profile+"\" --no-first-run --disable-background-mode --app=" + url + " --window-size=1480,960") { UseShellExecute = true }); return; }
             }
             Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
         }

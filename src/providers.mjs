@@ -4,6 +4,7 @@ import { requestJson,requestBytes } from './network.mjs';
 import { makeBundle } from './core/bundle.mjs';
 import { readZip } from './core/archive.mjs';
 import { safeRelative,NekoError } from './core/files.mjs';
+import { DIRECT_SOURCES } from '../public/direct-sources.js';
 const MR='https://api.modrinth.com/v2',TS='https://thunderstore.io',GH='https://api.github.com',GB='https://gamebanana.com/apiv11',SD='https://spacedock.info';
 export const liveProviders=['modrinth','thunderstore','nexus','github','gamebanana','spacedock','curseforge','modio'];
 const enc=encodeURIComponent;
@@ -42,7 +43,7 @@ export class ProviderService {
   }
   async search(game,{query='',source='all',version='',loader='',offset=0,sort='downloads'}={}){
     query=String(query).slice(0,180);offset=Math.max(0,Math.min(10000,Number(offset)||0));
-    const wanted=source==='all'?liveProviders:[source];const statuses=[],mods=[];
+    const wanted=source==='all'?DIRECT_SOURCES:[source];const statuses=[],mods=[];
     await Promise.all(wanted.map(async id=>{
       try{const result=await this.searchOne(id,game,{query,version,loader,offset,sort});if(result){mods.push(...result.mods.map(m=>({...m,gameId:game.id})));statuses.push({source:id,status:'ok',total:result.total??result.mods.length,more:!!result.more});}}
       catch(e){statuses.push({source:id,status:e.code==='KEY_REQUIRED'?'key-required':'error',message:e instanceof NekoError?e.message:`${id}: соединение не установлено.`,total:0});}
@@ -185,8 +186,10 @@ export class ProviderService {
     const files=[],visiting=new Set(),resolved=new Map();
     const resolve=async(id,pinned)=>{
       repository(id);if(visiting.has(id))throw new NekoError('Цикл зависимостей Thunderstore.','DEPENDENCIES');if(resolved.size>=80)throw new NekoError('Слишком много зависимостей.');if(resolved.has(id)){if(pinned&&resolved.get(id)!==pinned)throw new NekoError('Конфликт версий Thunderstore.','DEPENDENCIES');return;}
-      visiting.add(id);const [owner,name]=id.split('/');const project=await requestJson(`${TS}/api/experimental/package/${owner}/${name}/`,{hosts:['thunderstore.io']});
-      const item=(project.versions||[]).find(v=>!pinned||v.version_number===pinned)||(!pinned?project.latest:null);if(!item)throw new NekoError('Не найдена версия пакета Thunderstore.');
+      visiting.add(id);const [owner,name]=id.split('/');
+      if(pinned&&!/^\d+\.\d+\.\d+$/.test(pinned))throw new NekoError('Некорректная версия Thunderstore.');
+      const project=await requestJson(`${TS}/api/experimental/package/${owner}/${name}/${pinned?pinned+'/':''}`,{hosts:['thunderstore.io']});
+      const item=pinned?project:project.latest||(project.versions||[])[0];if(!item)throw new NekoError('Не найдена версия пакета Thunderstore.');
       for(const dep of item.dependencies||[]){const match=dep.match(/^([^-]+)-(.+)-(\d+\.\d+\.\d+)$/);if(!match)throw new NekoError('Непонятная запись зависимости Thunderstore.');await resolve(`${match[1]}/${match[2]}`,match[3]);}
       const data=await requestBytes(item.download_url,{hosts:['thunderstore.io','gcdn.thunderstore.io','*.thunderstore.io'],...transfer});
       for(const file of readZip(data))if(!/(^|\/)(manifest\.json|readme[^/]*|license[^/]*|icon\.png)$/i.test(file.path))files.push(file);

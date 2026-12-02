@@ -6,6 +6,7 @@ import { promisify } from 'node:util';
 import { games } from './catalog.mjs';
 import { scanSteam } from './desktop.mjs';
 import { NekoError } from './core/files.mjs';
+import { shutdownSignal } from './shutdown.mjs';
 const run = promisify(execFile);
 const excluded = /^(windows|\$recycle\.bin|system volume information|recovery|\.git|node_modules|\.neko-data|\.build|\.installer-tests|appdata|winsxs|installer|package cache|temp|tmp|cache|caches|downloads)$/i;
 const ignoredExe = /^(unins\d*|uninstall|setup|install|update|updater|crashreport.*|unitycrashhandler.*|vc_redist.*|dxsetup|node|java|javaw|steam|epicgameslauncher|goggalaxy|launcher)\.exe$/i;
@@ -17,7 +18,7 @@ async function isDir(p) { try { const s = await fs.lstat(p); return s.isDirector
 export async function listDrives() {
   if (process.platform !== 'win32') return [{ root: '/', label: 'Диск', type: 'Fixed' }];
   const script = "[Console]::OutputEncoding=[Text.Encoding]::UTF8; @([IO.DriveInfo]::GetDrives() | Where-Object { $_.IsReady -and $_.DriveType -eq 'Fixed' } | ForEach-Object { @{ root=$_.Name; label=$_.VolumeLabel; freeBytes=$_.AvailableFreeSpace; totalBytes=$_.TotalSize; type='Fixed' } }) | ConvertTo-Json -Compress";
-  const { stdout } = await run('powershell.exe', ['-NoProfile','-Command',script], { windowsHide:true, timeout:10000, maxBuffer:65536 });
+  const { stdout } = await run('powershell.exe', ['-NoProfile','-Command',script], { windowsHide:true, timeout:10000, maxBuffer:65536,signal:shutdownSignal });
   const parsed = JSON.parse(stdout.replace(/^\uFEFF/, '').trim());
   return (Array.isArray(parsed) ? parsed : [parsed]).filter(Boolean);
 }
@@ -42,13 +43,13 @@ export class GameScanner {
     const found = new Map();
     const add = candidate => { if (!candidate?.root || !candidate.name) return; const key=path.resolve(candidate.root).toLowerCase(); if (!found.has(key)) { found.set(key,candidate); this.state.found=[...found.values()]; } };
     if (stores) {
-      for (const candidate of await scanSteam()) add({...candidate,store:'Steam'});
+      for (const candidate of await scanSteam({signal})) add({...candidate,store:'Steam'});
       const epicRoot = path.join(process.env.ProgramData || 'C:\\ProgramData','Epic','EpicGamesLauncher','Data','Manifests');
       try { for (const item of await fs.readdir(epicRoot)) if (item.endsWith('.item')) { try { const m=JSON.parse(await fs.readFile(path.join(epicRoot,item),'utf8')); if (m.InstallLocation && await isDir(m.InstallLocation)) add({root:m.InstallLocation,name:m.DisplayName||m.AppName,store:'Epic Games'}); } catch {} } } catch {}
       if (process.platform==='win32') {
         try {
           const script="[Console]::OutputEncoding=[Text.Encoding]::UTF8; @('HKLM:\\SOFTWARE\\WOW6432Node\\GOG.com\\Games','HKLM:\\SOFTWARE\\GOG.com\\Games') | ForEach-Object { Get-ChildItem -LiteralPath $_ -ErrorAction SilentlyContinue | ForEach-Object { Get-ItemProperty -LiteralPath $_.PSPath | Select-Object gameName,path } } | ConvertTo-Json -Compress";
-          const {stdout}=await run('powershell.exe',['-NoProfile','-Command',script],{windowsHide:true,timeout:10000,maxBuffer:1024*1024});
+          const {stdout}=await run('powershell.exe',['-NoProfile','-Command',script],{windowsHide:true,timeout:10000,maxBuffer:1024*1024,signal:AbortSignal.any([shutdownSignal,signal])});
           if(stdout.trim()) for(const m of [JSON.parse(stdout.replace(/^\uFEFF/,''))].flat()) if(m.path && await isDir(m.path)) add({root:m.path,name:m.gameName||path.basename(m.path),store:'GOG'});
         } catch {}
       }

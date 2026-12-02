@@ -3,7 +3,9 @@ import path from 'node:path';
 import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 import { NekoError } from './core/files.mjs';
-const run = promisify(execFile);
+import { shutdownSignal } from './shutdown.mjs';
+const runFile=promisify(execFile);
+const run=(file,args,options={})=>runFile(file,args,{...options,signal:options.signal?AbortSignal.any([shutdownSignal,options.signal]):shutdownSignal});
 
 export async function chooseFolder() {
   if (process.platform !== 'win32') throw new NekoError('На этой системе укажите путь к папке вручную.');
@@ -11,11 +13,11 @@ export async function chooseFolder() {
   const { stdout } = await run('powershell.exe', ['-NoProfile', '-STA', '-Command', script], { windowsHide: true, timeout: 300000, maxBuffer: 8192 });
   return stdout.replace(/^\uFEFF/, '').trim();
 }
-export async function scanSteam() {
+export async function scanSteam({signal}={}) {
   const roots = new Set();
   if (process.platform === 'win32') {
     try {
-      const { stdout } = await run('reg.exe', ['query', 'HKCU\\Software\\Valve\\Steam', '/v', 'SteamPath'], { windowsHide: true, timeout: 5000 });
+      const { stdout } = await run('reg.exe', ['query', 'HKCU\\Software\\Valve\\Steam', '/v', 'SteamPath'], { windowsHide: true, timeout: 5000,signal });
       const match = stdout.match(/SteamPath\s+REG_SZ\s+(.+)/i);
       if (match) roots.add(match[1].trim().replaceAll('/', '\\'));
     } catch { /* Steam is optional. */ }
@@ -47,13 +49,23 @@ export async function scanSteam() {
   }
   return found;
 }
-export async function openWindow(url) {
-  if (process.platform === 'win32') {
-    const candidates = [process.env['ProgramFiles(x86)'], process.env.ProgramFiles].filter(Boolean).map(r => path.join(r, 'Microsoft', 'Edge', 'Application', 'msedge.exe'));
-    for (const executable of candidates) {
-      try { await fs.access(executable); const child = spawn(executable, [`--app=${url}`, '--window-size=1480,960'], { detached: true, stdio: 'ignore', windowsHide: false }); child.on('error', () => {}); child.unref(); return; } catch { /* next */ }
+export async function openWindow(url,{directory,onExit=()=>{}}={}) {
+  if(process.platform==='win32'){
+    const candidates=[process.env['ProgramFiles(x86)'],process.env.ProgramFiles].filter(Boolean).map(r=>path.join(r,'Microsoft','Edge','Application','msedge.exe'));
+    for(const executable of candidates){
+      try{
+        await fs.access(executable);
+        const ownerRoot=path.resolve(directory),profile=await fs.mkdtemp(path.join(ownerRoot,'.browser-'));
+        const child=spawn(executable,[`--user-data-dir=${profile}`,'--no-first-run','--disable-background-mode',`--app=${url}`,'--window-size=1480,960'],{stdio:'ignore',windowsHide:false});
+        child.once('error',onExit);child.once('exit',onExit);let stopping;
+        return {profile,pid:child.pid,stop(){return stopping||=(async()=>{
+          if(child.exitCode===null&&!child.killed){try{await runFile('taskkill.exe',['/PID',String(child.pid),'/T','/F'],{windowsHide:true,timeout:5000});}catch{}}
+          // Remove only the randomly created, private profile owned by this launch.
+          if(path.dirname(path.resolve(profile))===ownerRoot){try{const st=await fs.lstat(profile);if(!st.isSymbolicLink())await fs.rm(profile,{recursive:true,force:true,maxRetries:3,retryDelay:100});}catch{}}
+        })();}};
+      }catch{}
     }
-    // The URL consists only of an internal loopback address and a hex token.
-    const child = spawn('rundll32.exe', ['url.dll,FileProtocolHandler', url], { detached: true, stdio: 'ignore', windowsHide: false }); child.on('error', () => {}); child.unref();
+    const child=spawn('rundll32.exe',['url.dll,FileProtocolHandler',url],{detached:true,stdio:'ignore',windowsHide:false});child.on('error',()=>{});child.unref();
   }
+  return null;
 }
