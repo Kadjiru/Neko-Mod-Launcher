@@ -1,0 +1,44 @@
+name: Windows installer
+
+on:
+  push:
+    branches: [feature/windows-installer]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.22.3'
+      - name: Test mod transactions
+        run: node --test tests/*.test.mjs
+      - name: Build self-contained installer
+        shell: pwsh
+        run: ./scripts/build-installer.ps1
+      - name: Test embedded installer payload
+        shell: pwsh
+        run: |
+          $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+          & $compiler /nologo /target:exe /platform:x64 /optimize+ /codepage:65001 /out:.build\InstallerCoreChecks.exe /reference:System.Web.Extensions.dll /reference:System.IO.Compression.dll /reference:System.IO.Compression.FileSystem.dll installer\InstallerCore.cs installer\CoreChecks.cs
+          if ($LASTEXITCODE -ne 0) { throw 'Test harness compilation failed.' }
+          $build = Get-Content -Raw -Encoding UTF8 dist\installer-build.json | ConvertFrom-Json
+          $checkRoot = Join-Path $env:GITHUB_WORKSPACE ('.installer-tests\' + [Guid]::NewGuid().ToString('N'))
+          & .\.build\InstallerCoreChecks.exe $checkRoot $build.payload $build.manifest $build.setup
+          if ($LASTEXITCODE -ne 0) { throw 'Installer checks failed.' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Neko-Mod-Launcher-Windows-x64
+          path: |
+            dist/*-Setup-*-x64.exe
+            dist/*-Setup-*-x64.exe.sha256
+          if-no-files-found: error
+          retention-days: 14

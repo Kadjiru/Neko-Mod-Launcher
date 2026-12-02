@@ -1,0 +1,12 @@
+.neko-data/
+.test-data/
+dist/
+*.log
+node_modules/
+.node-path
+.delivery/
+.build/
+.installer-tests/
+runtime/
+Neko.exe
+Uninstall.exe
