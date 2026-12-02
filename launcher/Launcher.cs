@@ -125,7 +125,7 @@ internal static class Launcher
         foreach(string piece in installer.Substring(current.Length).Split(Path.DirectorySeparatorChar)){current=Path.Combine(current,piece);if((File.GetAttributes(current)&FileAttributes.ReparsePoint)!=0)throw new IOException("Ссылка в пути обновления запрещена.");}
         using(var hash=SHA256.Create())using(var input=File.OpenRead(installer))if(BitConverter.ToString(hash.ComputeHash(input)).Replace("-","").ToLowerInvariant()!=expected)throw new IOException("Файл обновления изменён. Установка остановлена.");
         string parameters="--update --wait-for "+Process.GetCurrentProcess().Id+" --target \""+appRoot.TrimEnd(Path.DirectorySeparatorChar)+"\"";
-        Process.Start(new ProcessStartInfo(installer,parameters){UseShellExecute=false,CreateNoWindow=true,WindowStyle=ProcessWindowStyle.Hidden});
+        Process.Start(new ProcessStartInfo(installer,parameters){WorkingDirectory=Path.GetDirectoryName(installer),UseShellExecute=false,CreateNoWindow=true,WindowStyle=ProcessWindowStyle.Hidden});
     }
     private static string SessionUrl()
     {

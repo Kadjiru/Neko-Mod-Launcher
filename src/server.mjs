@@ -36,8 +36,8 @@ let origin;
 let desktop=null,closing=false,scanSaving=Promise.resolve();
 const windowLifetime=new WindowLifetime(()=>close());
 const windowTimer=setInterval(()=>windowLifetime.tick(),500);windowTimer.unref();
-const mime = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml','.png':'image/png','.ico':'image/vnd.microsoft.icon' };
-const assets = new Set(['index.html','app.js','enhancements.js','scan-view.js','window-lifetime.js','direct-sources.js','style.css','enhancements.css','hero-neko.png','app-icon.png','app-icon.ico','favicon.svg']);
+const mime = { '.jpg':'image/jpeg', '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml','.png':'image/png','.ico':'image/vnd.microsoft.icon' };
+const assets = new Set(['index.html','app.js','enhancements.js','scan-view.js','window-lifetime.js','direct-sources.js','style.css','enhancements.css','hero-neko.png','banner-neon.jpg','banner-frost.jpg','banner-ember.jpg','banner-forest.jpg','app-icon.png','app-icon.ico','favicon.svg']);
 function send(response, status, payload) { response.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' }); response.end(JSON.stringify(payload)); }
 async function body(request, limit = 128 * 1024 * 1024) {
   const chunks = []; let size = 0;
@@ -102,6 +102,14 @@ async function handleRequest(request,response){
       }
       if(route==='GET /api/mod-files'){const q=Object.fromEntries(url.searchParams);return send(response,200,await providers.files(q.source,q.id,findGame(q.gameId),q));}
       if(route==='GET /api/update')return send(response,200,updater.snapshot());
+      if(route==='POST /api/update/folder'){
+        if(process.platform!=='win32')throw new NekoError('Открытие папки доступно в Windows.');
+        const installer=await updater.verifiedInstaller();
+        const child=spawn('explorer.exe',[path.dirname(installer)],{detached:true,stdio:'ignore',windowsHide:true});
+        await new Promise((resolve,reject)=>{child.once('spawn',resolve);child.once('error',reject);});
+        child.unref();
+        return send(response,200,{opened:true});
+      }
       if(route==='POST /api/update/check')return send(response,200,await updater.check(manager.state.preferences.updateChannel));
       if(route==='POST /api/update/download'){updater.download().catch(()=>{});return send(response,200,updater.snapshot());}
       if(route==='POST /api/update/apply'){await updater.ticket();send(response,200,{restarting:true});setImmediate(()=>close(42));return;}

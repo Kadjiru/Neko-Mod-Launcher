@@ -49,10 +49,14 @@ export class AutoUpdater{
     }catch(e){this.state.status='error';this.state.error=e instanceof NekoError?e.message:'Не удалось скачать обновление.';}
     return this.snapshot();
   }
-  async ticket(){
-    if(!this.managed)throw new NekoError('Автоматический перезапуск доступен в установленной версии Neko.');
+  async verifiedInstaller(){
     if(this.state.status!=='ready'||!this.state.localFile)throw new NekoError('Обновление ещё не готово.');
     const bytes=await fs.readFile(this.state.localFile);if(sha256(bytes)!==this.state.update.sha256.toLowerCase())throw new NekoError('Файл обновления изменился.');
-    await writeJson(path.join(this.directory,'pending.json'),{installer:this.state.localFile,sha256:this.state.update.sha256,version:this.state.update.version});return true;
+    return this.state.localFile;
+  }
+  async ticket(){
+    if(!this.managed)throw new NekoError('Автоматический перезапуск доступен в установленной версии Neko.');
+    const installer=await this.verifiedInstaller();
+    await writeJson(path.join(this.directory,'pending.json'),{installer,sha256:this.state.update.sha256.toLowerCase(),version:this.state.update.version});return true;
   }
 }

@@ -2,7 +2,7 @@ name: Windows installer
 
 on:
   push:
-    branches: [feature/windows-installer]
+    branches: [feature/windows-installer, Stable]
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -63,7 +63,7 @@ jobs:
           retention-days: 14
 
   publish:
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/feature/windows-installer'
+    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/feature/windows-installer' || github.ref == 'refs/heads/Stable')
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -82,8 +82,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           APP_VERSION: ${{ needs.build.outputs.version }}
         run: |
-          gh release create "v${APP_VERSION}-alpha.${GITHUB_RUN_NUMBER}" \
+          tag="v${APP_VERSION}-alpha.${GITHUB_RUN_NUMBER}"
+          flags=(--prerelease)
+          if [[ "$GITHUB_REF_NAME" == Stable ]]; then
+            tag="v${APP_VERSION}"
+            flags=(--latest)
+          fi
+          gh release create "$tag" \
             release/*-Setup-*-x64.exe release/*-Setup-*-x64.exe.sha256 release/update.json \
-            --target "$GITHUB_SHA" --prerelease \
+            --target "$GITHUB_SHA" "${flags[@]}" \
             --title "Neko Mod Launcher ${APP_VERSION} · Windows" \
             --notes-file .github/RELEASE_NOTES.md

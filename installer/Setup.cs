@@ -19,6 +19,9 @@ namespace Neko.Setup
                 try
                 {
                     if(args.Length!=5||args[0]!="--update"||args[1]!="--wait-for"||args[3]!="--target")throw new IOException("Неизвестный режим обновления.");
+                    // Older launchers start Setup with the installation folder as its working directory.
+                    // Windows keeps that directory open, preventing the installer's directory swap.
+                    Environment.CurrentDirectory = AppDomain.CurrentDomain.BaseDirectory;
                     int parent;if(!Int32.TryParse(args[2],out parent))throw new IOException("Некорректный процесс обновления.");
                     try{using(var process=Process.GetProcessById(parent))if(!process.WaitForExit(30000))throw new IOException("Neko ещё работает. Повторите обновление после завершения.");}catch(ArgumentException){}
                     if(WindowsIntegration.IsRunning())throw new IOException("Neko ещё запущена.");
