@@ -3,7 +3,8 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { randomBytes } from 'node:crypto';
+import { randomBytes, createHash } from 'node:crypto';
+import { spawn } from 'node:child_process';
 import { ModManager } from './core/manager.mjs';
 import { NekoError } from './core/files.mjs';
 import { games, sources, sourceUrl } from './catalog.mjs';
@@ -11,14 +12,26 @@ import { adapters } from './core/adapters.mjs';
 import { searchMods, prepareModrinth } from './sources.mjs';
 import { chooseFolder, scanSteam, openWindow } from './desktop.mjs';
 import { authorized } from './core/session.mjs';
+import { GameScanner,listDrives,detectedDefinition } from './scanner.mjs';
+import { CredentialVault } from './credentials.mjs';
+import { ProviderService } from './providers.mjs';
+import { DownloadLibrary } from './downloads.mjs';
+import { AutoUpdater } from './updater.mjs';
+import { VERSION } from './version.mjs';
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const dataDirectory = process.env.NEKO_DATA_DIR || path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), '.local', 'share'), 'NekoModLauncher');
 const manager = await new ModManager(dataDirectory).init();
+const scanner=new GameScanner();
+const vault=new CredentialVault(dataDirectory,path.join(root,'Neko.Secrets.exe'));
+const providers=new ProviderService(vault);
+const downloads=await new DownloadLibrary(dataDirectory,providers).init();
+const updater=new AutoUpdater(dataDirectory,VERSION,{managed:process.env.NEKO_MANAGED_LAUNCHER==='1'});
+const findGame=id=>{const value=manager.definitions().find(g=>g.id===id);if(!value)throw new NekoError('Игра не найдена.');return value;};
 const token = randomBytes(32).toString('hex');
 let origin;
-const mime = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml' };
-const assets = new Set(['index.html', 'app.js', 'style.css', 'art.svg', 'favicon.svg']);
+const mime = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml','.png':'image/png','.ico':'image/vnd.microsoft.icon' };
+const assets = new Set(['index.html','app.js','enhancements.js','style.css','enhancements.css','hero-neko.png','app-icon.png','app-icon.ico','favicon.svg']);
 function send(response, status, payload) { response.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' }); response.end(JSON.stringify(payload)); }
 async function body(request, limit = 128 * 1024 * 1024) {
   const chunks = []; let size = 0;
@@ -34,20 +47,57 @@ const server = http.createServer(async (request, response) => {
     if (url.pathname.startsWith('/api/')) {
       if (!authorized(request, origin, token)) return send(response, 403, { error: 'Откройте приложение через Neko.exe или Start-Neko.cmd: сессия недействительна.' });
       const route = `${request.method} ${url.pathname}`;
-      if (route === 'GET /api/bootstrap') return send(response, 200, { games, sources, adapters, state: manager.snapshot(), version: '0.1.0', platform: process.platform });
+      if (route === 'GET /api/bootstrap') return send(response, 200, { games:manager.definitions(), sources, adapters, state: manager.snapshot(), version: VERSION, platform: process.platform,credentials:await vault.status(),updater:updater.snapshot() });
       if (route === 'GET /api/state') return send(response, 200, manager.snapshot());
+      if(route==='GET /api/catalog')return send(response,200,manager.definitions());
+      if(route==='POST /api/game-definition'){
+        const {name}=await jsonBody(request);
+        if(typeof name!=='string'||!name.trim()||name.trim().length>150)throw new NekoError('Укажи название игры, до 150 символов.');
+        const title=name.trim(),existing=manager.definitions().find(g=>g.name.toLowerCase()===title.toLowerCase());
+        const id=existing?.id||'custom-'+createHash('sha256').update(title.toLowerCase()).digest('hex').slice(0,16);
+        if(!existing)await manager.discoveries([{id,name:title,genre:'Твоя игра',theme:'sakura',art:'moon',initials:title.slice(0,2).toUpperCase(),sources:['github','gamebanana','nexus','curseforge','modio']}]);
+        return send(response,200,{id,games:manager.definitions()});
+      }
+      if(route==='GET /api/drives')return send(response,200,await listDrives());
+      if(route==='GET /api/scan/status')return send(response,200,{...scanner.snapshot(),games:manager.definitions()});
+      if(route==='POST /api/scan/start'){
+        const input=await jsonBody(request),available=await listDrives();
+        const roots=available.filter(d=>!input.drives||input.drives.includes(d.root)).map(d=>d.root);
+        if(!roots.length)throw new NekoError('Выбери хотя бы один доступный диск.');
+        scanner.start(roots,{maxDepth:input.deep===false?4:9});
+        scanner.promise.then(async()=>{const status=scanner.state.status;if(['completed','cancelled'].includes(status)){scanner.state.status='saving';await manager.discoveries(scanner.state.found.map(detectedDefinition));scanner.state.status=status;}}).catch(()=>{scanner.state.status='error';scanner.state.message='Не удалось сохранить результаты сканирования.';});
+        return send(response,200,scanner.snapshot());
+      }
+      if(route==='POST /api/scan/cancel'){scanner.cancel();return send(response,200,scanner.snapshot());}
+      if(route==='GET /api/credentials')return send(response,200,await vault.status());
+      if(route==='POST /api/credentials'){const input=await jsonBody(request);return send(response,200,await vault.save(input.source,input.key));}
+      if(route==='GET /api/downloads')return send(response,200,downloads.snapshot());
+      if(route==='POST /api/downloads'){const input=await jsonBody(request);return send(response,200,await downloads.start(input,findGame(input.gameId)));}
+      if(route==='POST /api/downloads/cancel'){const {id}=await jsonBody(request);return send(response,200,downloads.cancel(id));}
+      if(route==='POST /api/downloads/prepare'){const {id,gameId}=await jsonBody(request);return send(response,200,await downloads.prepare(id,gameId,manager));}
+      if(route==='POST /api/downloads/reveal'){
+        const {id}=await jsonBody(request),folder=await downloads.folder(id);
+        if(process.platform!=='win32')throw new NekoError('Открытие папки доступно в Windows.');
+        const child=spawn('explorer.exe',[folder],{detached:true,stdio:'ignore',windowsHide:true});child.on('error',()=>{});child.unref();
+        return send(response,200,{opened:true});
+      }
+      if(route==='GET /api/mod-files'){const q=Object.fromEntries(url.searchParams);return send(response,200,await providers.files(q.source,q.id,findGame(q.gameId),q));}
+      if(route==='GET /api/update')return send(response,200,updater.snapshot());
+      if(route==='POST /api/update/check')return send(response,200,await updater.check(manager.state.preferences.updateChannel));
+      if(route==='POST /api/update/download'){updater.download().catch(()=>{});return send(response,200,updater.snapshot());}
+      if(route==='POST /api/update/apply'){await updater.ticket();send(response,200,{restarting:true});setImmediate(()=>close(42));return;}
       if (route === 'GET /api/scan') return send(response, 200, { games: await scanSteam() });
       if (route === 'GET /api/pick-folder') return send(response, 200, { path: await chooseFolder() });
       if (route === 'GET /api/search') {
-        const game = games.find(g => g.id === url.searchParams.get('game'));
+        const game = findGame(url.searchParams.get('game'));
         if (!game) throw new NekoError('Игра не найдена.');
-        return send(response, 200, await searchMods(game, Object.fromEntries(url.searchParams)));
+        return send(response, 200, await providers.search(game, Object.fromEntries(url.searchParams)));
       }
       if (route === 'GET /api/source-links') {
         const game = games.find(g => g.id === url.searchParams.get('game'));
         return send(response, 200, sources.map(source => ({ ...source, relevant: !game || game.sources.includes(source.id), url: sourceUrl(source, game, url.searchParams.get('query') || '') })));
       }
-      if (route === 'POST /api/register') { const data = await jsonBody(request); return send(response, 200, await manager.registerGame(data.gameId, data.root)); }
+      if (route === 'POST /api/register') { const data = await jsonBody(request); return send(response, 200, await manager.registerGame(data.gameId, data.root,{adapter:data.adapter,modFolder:data.modFolder})); }
       if (route === 'POST /api/preferences') return send(response, 200, await manager.preferences(await jsonBody(request)));
       if (route === 'POST /api/prepare-import') {
         const filename = decodeURIComponent(String(request.headers['x-neko-filename'] || ''));
@@ -70,7 +120,7 @@ const server = http.createServer(async (request, response) => {
     const filename = url.pathname === '/' ? 'index.html' : url.pathname.slice(1);
     if (!assets.has(filename)) return send(response, 404, { error: 'Не найдено.' });
     const data = await fs.readFile(path.join(root, 'public', filename));
-    response.writeHead(200, { 'Content-Type': mime[path.extname(filename)], 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https://cdn.modrinth.com https://gcdn.thunderstore.io https://thunderstore.io data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'" });
+    response.writeHead(200, { 'Content-Type': mime[path.extname(filename)], 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https://cdn.modrinth.com https://gcdn.thunderstore.io https://thunderstore.io https://images.gamebanana.com https://avatars.githubusercontent.com https://staticdelivery.nexusmods.com https://spacedock.info https://gcdn.nexusmods.com https://media.forgecdn.net https://mediafilez.forgecdn.net https://image.modcdn.io data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'" });
     response.end(data);
   } catch (error) {
     const known = error instanceof NekoError;
@@ -84,10 +134,13 @@ server.listen(Number(process.env.NEKO_PORT) || 0, '127.0.0.1', async () => {
   origin = `http://127.0.0.1:${server.address().port}`;
   const url = `${origin}/#${token}`;
   await fs.writeFile(path.join(dataDirectory, 'session.json'), JSON.stringify({ pid: process.pid, port: server.address().port, url }));
-  console.log(`Neko Mod Launcher 0.1.0 · ${origin}`);
+  console.log(`Neko Mod Launcher ${VERSION} · ${origin}`);
   if (process.argv.includes('--open')) await openWindow(url);
 });
+async function backgroundUpdate(){if(!manager.state.preferences.autoUpdate)return;const result=await updater.check(manager.state.preferences.updateChannel);if(result.status==='available')await updater.download();}
+const firstUpdate=setTimeout(()=>backgroundUpdate().catch(()=>{}),3000);firstUpdate.unref();
+const updateInterval=setInterval(()=>backgroundUpdate().catch(()=>{}),6*60*60*1000);updateInterval.unref();
 let closing = false;
-async function close() { if (closing) return; closing = true; await new Promise(resolve => server.close(resolve)); await manager.close(); process.exit(0); }
-process.on('SIGINT', close);
-process.on('SIGTERM', close);
+async function close(code=0) { if (closing) return; closing = true;scanner.cancel();clearTimeout(firstUpdate);clearInterval(updateInterval); await new Promise(resolve => server.close(resolve));await downloads.close(); await manager.close(); process.exit(code); }
+process.on('SIGINT',()=>close());
+process.on('SIGTERM',()=>close());

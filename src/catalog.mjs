@@ -1,3 +1,4 @@
+import { extendCatalog } from './catalog-extra.mjs';
 export const games = [
   { id: 'minecraft', name: 'Minecraft', subtitle: 'JAVA EDITION', initials: 'MC', genre: 'Песочница', theme: 'forest', adapter: 'minecraft', sources: ['modrinth', 'curseforge', 'planetminecraft', 'github'], art: 'blocks' },
   { id: 'cyberpunk2077', name: 'Cyberpunk 2077', subtitle: 'NIGHT CITY AWAITS', initials: 'CP', genre: 'RPG', theme: 'neon', adapter: 'cyberpunk', steam: '1091500', nexus: 'cyberpunk2077', sources: ['nexus', 'github'], art: 'city' },
@@ -38,6 +39,8 @@ export const sources = [
   { id: 'satisfactory', name: 'ficsit.app', host: 'ficsit.app', mode: 'website', color: '#f8ad53', about: 'Сообщество Satisfactory. Каталог на сайте.' },
   { id: 'paradox', name: 'Paradox Mods', host: 'mods.paradoxplaza.com', mode: 'website', color: '#a2b0da', about: 'Каталог Paradox. Установка через поддерживаемую игрой систему.' }
 ];
+
+extendCatalog(games,sources);
 
 export function sourceUrl(source, game, query = '') {
   const q = encodeURIComponent([game?.name, query].filter(Boolean).join(' '));

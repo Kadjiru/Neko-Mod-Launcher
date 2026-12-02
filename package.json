@@ -1,10 +1,12 @@
 {
   "name": "neko-mod-launcher",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "A local-first Windows mod launcher with reversible file transactions",
   "type": "module",
-  "engines": { "node": ">=22.0.0" },
+  "engines": {
+    "node": ">=22.0.0"
+  },
   "scripts": {
     "start": "node src/server.mjs --open",
     "dev": "node --watch src/server.mjs",

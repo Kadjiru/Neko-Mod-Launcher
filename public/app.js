@@ -1,3 +1,4 @@
+import { createEnhancements } from './enhancements.js';
 const $ = (s, root = document) => root.querySelector(s);
 const h = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const stored = (key, fallback) => { try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch { return fallback; } };
@@ -67,7 +68,7 @@ function setTheme(id, save = true) {
 let preferenceTimer;
 function persistPreferences() {
   clearTimeout(preferenceTimer);
-  preferenceTimer = setTimeout(() => api('preferences', { method: 'POST', json: { theme: state.theme, autoTheme: state.autoTheme, version: state.version, loader: state.loader, favorites: state.favorites } }).catch(e => toast(`Настройки не сохранены: ${e.message}`, true)), 200);
+  preferenceTimer = setTimeout(() => api('preferences', { method: 'POST', json: { theme: state.theme, autoTheme: state.autoTheme, version: state.version, loader: state.loader, favorites: state.favorites, autoUpdate: state.catalog.state.preferences.autoUpdate, updateChannel: state.catalog.state.preferences.updateChannel } }).catch(e => toast(`Настройки не сохранены: ${e.message}`, true)), 200);
 }
 function gameArt(g) {
   const colors = { neon: ['#252543', '#ad7ca6', '#edbd80'], sakura: ['#443b52', '#b38c9d', '#f6d6b3'], frost: ['#1d3342', '#6a99a6', '#c4ded9'], forest: ['#263a39', '#8da48a', '#e6d2a6'], ember: ['#403631', '#a58262', '#efd5a0'] }[g.theme];
@@ -90,11 +91,12 @@ function render() {
       ${navButton('discover', 'Обзор', 'grid')}${navButton('games', 'Мои игры', 'game', `<b>${state.catalog.state.games.length}</b>`)}${navButton('mods', 'Мои моды', 'box', installed.length ? `<b>${installed.length}</b>` : '')}${navButton('favorites', 'Избранное', 'heart')}
       <div class="nav-divider"></div>${navButton('sources', 'Источники', 'globe')}${navButton('security', 'Защита файлов', 'shield')}
     </nav>
-    <div class="sidebar-bottom"><div class="neko-note"><div class="note-symbol">✦</div><strong>Новая игра.<br>Твоя версия.</strong><p>Маленькие моды.<br>Большие приключения.</p></div>${navButton('settings', 'Настройки', 'settings')}<div class="sidebar-version"><span class="online-dot"></span> LOCAL FIRST <span>v0.1.0 α</span></div></div>
+    <div class="sidebar-bottom"><div class="neko-note"><div class="note-symbol">✦</div><strong>Новая игра.<br>Твоя версия.</strong><p>Маленькие моды.<br>Большие приключения.</p></div>${navButton('settings', 'Настройки', 'settings')}<div class="sidebar-version"><span class="online-dot"></span> LOCAL FIRST <span>v${h(state.catalog.version)} α</span></div></div>
   </aside>
-  <div class="shell"><header class="topbar"><div class="breadcrumb">Моя вселенная <span>/</span> <b>${({ discover: 'Обзор', games: 'Мои игры', mods: 'Мои моды', favorites: 'Избранное', sources: 'Источники', security: 'Защита файлов', settings: 'Настройки' })[state.view]}</b></div><div class="top-actions"><button class="icon-button" data-action="themes" aria-label="Выбрать тему">${icon('palette')}</button><span class="local-pill"><span class="online-dot"></span> На твоём компьютере</span><div class="avatar" title="Локальный профиль Каджи">K<span></span></div></div></header>
+  <div class="shell"><header class="topbar"><div class="breadcrumb">Моя вселенная <span>/</span> <b>${({ discover: 'Обзор', games: 'Мои игры', downloads: 'Загрузки', mods: 'Мои моды', favorites: 'Избранное', sources: 'Источники', security: 'Защита файлов', settings: 'Настройки' })[state.view]}</b></div><div class="top-actions"><button class="icon-button" data-action="themes" aria-label="Выбрать тему">${icon('palette')}</button><span class="local-pill"><span class="online-dot"></span> На твоём компьютере</span><div class="avatar" title="Локальный профиль Каджи">K<span></span></div></div></header>
   <main id="main">${renderView()}</main><footer><span>СОЗДАЙ СВОЮ ВЕРСИЮ ИГРЫ.</span><span>neko. <span class="footer-star">✦</span> MADE FOR PLAYERS</span></footer></div>`;
   if (state.view === 'discover') { renderModResults(); }
+  enhancements.render();
 }
 function renderView() {
   if (state.view === 'discover') return renderDiscover();
@@ -107,7 +109,7 @@ function renderView() {
 }
 function renderGameCard(g) {
   const connection = state.catalog.state.games.find(c => c.id === g.id);
-  return `<button class="game-card ${state.selected === g.id ? 'selected' : ''}" data-game="${g.id}"><div class="game-cover">${gameArt(g)}<span class="game-genre">${h(g.genre)}</span>${connection ? `<span class="connected-badge">${icon('check')}</span>` : ''}</div><div class="game-caption"><strong>${h(g.name)}</strong><span>${connection ? '<i class="online-dot"></i> Подключена' : g.adapter ? 'Доступна установка' : 'Поиск на сайтах'}${icon('arrow')}</span></div></button>`;
+  return `<button class="game-card ${state.selected === g.id ? 'selected' : ''}" data-game="${g.id}"><div class="game-cover">${gameArt(g)}<span class="game-genre">${h(g.genre)}</span>${connection ? `<span class="connected-badge">${icon('check')}</span>` : ''}</div><div class="game-caption"><strong>${h(g.name)}</strong><span>${connection ? '<i class="online-dot"></i> Подключена' : g.adapter ? 'Доступна установка' : 'Настроить установку'}${icon('arrow')}</span></div></button>`;
 }
 function renderDiscover() {
   const g = game();
@@ -140,12 +142,13 @@ function renderModResults() {
   const failures = r?.statuses.filter(s => s.status === 'error') || [];
   const isStarter = !r?.mods.length && !state.modQuery && game().id === 'minecraft' && ['all', 'modrinth'].includes(state.source);
   const mods = isStarter ? starters : r?.mods || [];
-  const relevant = game().sources.map(id => state.catalog.sources.find(s => s.id === id));
+  const relevant = game().sources.filter(id => ['modrinth','thunderstore','github','gamebanana','spacedock','nexus','curseforge','modio'].includes(id)).map(id => state.catalog.sources.find(s => s.id === id));
   $('#mod-results').innerHTML = `${failures.map(f => `<div class="source-warning">${icon('info')}<span>${h(f.message)}</span><button class="text-button" data-action="retry">Повторить ${icon('refresh')}</button></div>`).join('')}
     <div class="results-meta"><span>${isStarter ? 'ПОДБОРКА ДЛЯ НАЧАЛА' : r?.live ? `РЕЗУЛЬТАТОВ: ${number(r.total)}` : 'ДОСТУПНЫЕ ПЛОЩАДКИ'}</span><span>${isStarter ? 'Справочные карточки · совместимость проверяется перед загрузкой' : 'Оригинальные файлы · оригинальные авторы'}</span></div>
-    ${mods.length ? `<div class="mod-grid">${mods.map(renderModCard).join('')}</div>` : empty('search', r?.live ? 'Пока ничего не нашлось' : 'Продолжи поиск на площадке', r?.live ? 'Попробуй другое название или проверь выбранные фильтры.' : 'Для этой игры пока доступны каталоги на сайтах. Список ниже поможет найти мод.')}
+    ${mods.length ? `<div class="mod-grid">${mods.map(renderModCard).join('')}</div>` : empty('search', r?.live ? 'Пока ничего не нашлось' : 'Подходящих модов пока нет', r?.live ? 'Попробуй другое название или проверь выбранные фильтры.' : 'Попробуй другое название или настрой доступ к источникам.')}
     ${r?.mods.length === 24 ? `<div class="pagination"><button class="button" data-action="previous" ${state.offset === 0 ? 'disabled' : ''}>Назад</button><span>Страница ${state.offset / 24 + 1}</span><button class="button" data-action="next">Далее ${icon('arrow')}</button></div>` : ''}
-    <div class="other-sources"><span>Продолжить поиск:</span>${relevant.map(s => `<button class="source-chip" data-open-source="${s.id}"><i style="--source-color:${s.color}"></i>${h(s.name)} ${icon('external')}</button>`).join('')}<button class="text-button" data-view="sources">Все ${state.catalog.sources.length} ${icon('arrow')}</button></div>`;
+    <div class="other-sources"><span>Другие источники:</span>${relevant.map(s => `<button class="source-chip" data-open-source="${s.id}"><i style="--source-color:${s.color}"></i>${h(s.name)} ${icon('external')}</button>`).join('')}<button class="text-button" data-view="sources">Все ${state.catalog.sources.length} ${icon('arrow')}</button></div>`;
+  enhancements.results();
 }
 async function search() {
   const id = ++state.searchId; state.loading = true; renderModResults();
@@ -168,7 +171,7 @@ function renderSecurity() {
 }
 function themeCards() { return themes.map(t => `<button class="theme-card ${state.theme === t.id ? 'selected' : ''}" data-theme-choice="${t.id}"><div class="theme-preview" style="--preview:${t.colors[2]};--preview-accent:${t.colors[0]}"><div></div><i></i><i></i><i></i><span>✦</span></div><div class="theme-card-label"><strong>${t.name}</strong>${state.theme === t.id ? icon('check') : ''}</div><small>${t.sub}</small><div class="swatches">${t.colors.map(c => `<i style="background:${c}"></i>`).join('')}</div></button>`).join(''); }
 function renderSettings() {
-  return `<div class="page-title"><div><div class="eyebrow">A LITTLE MORE YOU</div><h1>Твой вайб</h1><p>Один лаунчер. Пять настроений.</p></div>${icon('palette', 'large-icon')}</div><div class="theme-grid">${themeCards()}</div><div class="setting-row"><div><h3>Тема под выбранную игру</h3><p>Лес для Minecraft, неон для Cyberpunk, север для Skyrim.</p></div><button class="switch ${state.autoTheme ? 'on' : ''}" data-action="auto-theme" aria-pressed="${state.autoTheme}" aria-label="Тема под выбранную игру"><span></span></button></div><div class="panel about-panel"><div class="logo-mark">N</div><div><h3>Neko Mod Launcher <span class="alpha-label">0.1.0 · ALPHA</span></h3><p>Локальное приложение без аккаунта Neko. Тема и избранное хранятся на этом компьютере. Моды загружаются с оригинальных площадок.</p></div></div>`;
+  return `<div class="page-title"><div><div class="eyebrow">A LITTLE MORE YOU</div><h1>Твой вайб</h1><p>Один лаунчер. Пять настроений.</p></div>${icon('palette', 'large-icon')}</div><div class="theme-grid">${themeCards()}</div><div class="setting-row"><div><h3>Тема под выбранную игру</h3><p>Лес для Minecraft, неон для Cyberpunk, север для Skyrim.</p></div><button class="switch ${state.autoTheme ? 'on' : ''}" data-action="auto-theme" aria-pressed="${state.autoTheme}" aria-label="Тема под выбранную игру"><span></span></button></div><div class="panel about-panel"><div class="logo-mark">N</div><div><h3>Neko Mod Launcher <span class="alpha-label">${h(state.catalog.version)} · ALPHA</span></h3><p>Локальное приложение без аккаунта Neko. Тема и избранное хранятся на этом компьютере. Моды загружаются с оригинальных площадок.</p></div></div>`;
 }
 function modal(title, content, footer = '') {
   state.modal = { title, content, footer };
@@ -176,11 +179,7 @@ function modal(title, content, footer = '') {
   $('.modal').focus();
 }
 function closeModal() { state.modal = null; $('#modal-root').innerHTML = ''; }
-async function connectDialog() {
-  const g = game(), adapter = state.catalog.adapters[g.adapter];
-  if (!adapter) { toast('Для этой игры доступен поиск на сайтах. Адаптер установки ещё не добавлен.'); return; }
-  modal(`Подключить ${g.name}`, `<p class="modal-description">${h(adapter.rootHint)}</p><div class="notice">${icon('info')}${h(adapter.requirement)}</div><label class="field-label" for="game-path">Папка игры или экземпляра</label><div class="path-input"><input id="game-path" placeholder="D:\Games\…" value="${h(connected()?.root || '')}"><button class="button" data-action="pick-folder">${icon('folder')} Обзор</button></div><p class="field-help">Neko будет изменять только <code>${h(adapter.prefix)}</code> внутри выбранной папки. Подключение ничего не устанавливает.</p>`, '<button class="button" data-action="close-modal">Отмена</button><button class="button primary" data-action="save-game">Подключить игру</button>');
-}
+async function connectDialog() { return enhancements.connect(); }
 async function reviewPlan(plan) {
   modal('Всё готово к установке', `<div class="plan-heading"><div class="mod-symbol purple">${icon('box')}</div><div><h3>${h(plan.name)}</h3><p>${plan.fileCount} файлов · ${bytes(plan.totalBytes)}</p></div></div><div class="plan-summary"><span>${icon('plus')} ${plan.fileCount - plan.replacements} новых файлов</span><span>${icon('shield')} ${plan.replacements} замен с резервной копией</span></div><div class="file-preview">${plan.files.slice(0, 100).map(f => `<div>${icon('box')}<code>${h(f.path)}</code><span>${f.replaces ? 'Копия + замена' : 'Новый файл'}</span></div>`).join('')}${plan.files.length > 100 ? `<p>Ещё ${plan.files.length - 100} файлов</p>` : ''}</div><div class="notice">${icon('info')}${h(plan.requirement)}</div><label class="checkbox-row"><input id="install-ack" type="checkbox">Игра закрыта. Я проверил требования и доверяю автору мода.</label>`, `<button class="button" data-action="close-modal">Отмена</button><button class="button primary" data-commit="${plan.id}" disabled>${icon('download')} Установить</button>`);
 }
@@ -298,6 +297,7 @@ document.addEventListener('click', async event => {
   });
 });
 function showThemes() { modal('Выбери своё настроение', `<div class="theme-grid modal-themes">${themeCards()}</div><p class="field-help">Тему можно менять в любое время. Для автоматического оформления под игру включи опцию в настройках.</p>`); }
+const enhancements = createEnhancements({state,api,h,icon,toast,modal,closeModal,reviewPlan,renderGameCard,bytes,currentMods,render,search,persistPreferences});
 setTheme(state.theme, false);
 try { state.catalog = await api('bootstrap'); const prefs = state.catalog.state.preferences; if (prefs) { for (const key of ['theme', 'autoTheme', 'version', 'loader', 'favorites']) if (prefs[key] !== undefined) state[key] = prefs[key]; setTheme(state.theme, false); } render(); if (state.catalog.state.recovery.some(r => r.status === 'blocked')) toast('Есть прерванная операция. Новые изменения заблокированы до восстановления.', true); await search(); }
 catch (e) { $('#app').innerHTML = `<div class="boot"><span class="logo-mark">N</span><h2>Не удалось открыть Neko</h2><p>${h(e.message)}</p><p>Запусти Start-Neko.cmd и открой новое окно приложения.</p></div>`; }

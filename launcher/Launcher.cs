@@ -7,6 +7,7 @@ using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Web.Script.Serialization;
+using System.Security.Cryptography;
 using System.Windows.Forms;
 
 // Thin Windows tray launcher. The mod manager runs in an unprivileged Node
@@ -42,7 +43,7 @@ internal static class Launcher
         using (var mutex = new Mutex(true, "Local\\NekoModLauncherDesktop", out owner))
         {
             if (!owner) { OpenSession(); return; }
-            tray = new NotifyIcon { Text = "Neko Mod Launcher", Icon = SystemIcons.Application, Visible = true };
+            tray = new NotifyIcon { Text = "Neko Mod Launcher", Icon = Icon.ExtractAssociatedIcon(System.Reflection.Assembly.GetExecutingAssembly().Location), Visible = true };
             var menu = new ContextMenuStrip();
             menu.Items.Add("Открыть Neko", null, (s, e) => OpenSession());
             menu.Items.Add(new ToolStripSeparator());
@@ -65,11 +66,13 @@ internal static class Launcher
                         RedirectStandardError = true,
                         RedirectStandardOutput = true
                     };
+                    start.EnvironmentVariables["NEKO_MANAGED_LAUNCHER"] = File.Exists(Path.Combine(appRoot,"neko.install.json")) ? "1" : "0";
                     server = new Process { StartInfo = start, EnableRaisingEvents = true };
                     server.ErrorDataReceived += (s, e) => { if (e.Data != null && errorText.Length < 4000) errorText += e.Data + Environment.NewLine; };
                     server.OutputDataReceived += (s, e) => { };
                     server.Exited += (s, e) => context.Post(_ => {
-                        if (!stopping && server.ExitCode != 0) MessageBox.Show("Neko не удалось запустить. Проверьте Node.js и доступ к папке данных.\n\n" + errorText, "Neko", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                        if(server.ExitCode==42) { try { LaunchUpdate(); } catch(Exception updateError) { MessageBox.Show(updateError.Message,"Neko — обновление остановлено"); } }
+                        else if (!stopping && server.ExitCode != 0) MessageBox.Show("Neko не удалось запустить. Проверьте Node.js и доступ к папке данных.\n\n" + errorText, "Neko", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                         tray.Visible = false; Application.ExitThread();
                     }, null);
                     server.Start(); server.BeginErrorReadLine(); server.BeginOutputReadLine();
@@ -110,6 +113,18 @@ internal static class Launcher
         } catch { return false; }
     }
     private static string SessionFile { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "NekoModLauncher", "session.json"); } }
+    private static void LaunchUpdate()
+    {
+        string updates=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"NekoModLauncher","updates");
+        var data=new JavaScriptSerializer().DeserializeObject(File.ReadAllText(Path.Combine(updates,"pending.json"))) as System.Collections.Generic.Dictionary<string,object>;
+        string installer=Path.GetFullPath((string)data["installer"]), expected=(string)data["sha256"];
+        if(!installer.StartsWith(updates+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase)||!Regex.IsMatch(expected,@"^[a-f0-9]{64}$"))throw new IOException("Неверный путь обновления.");
+        string current=Path.GetPathRoot(installer);
+        foreach(string piece in installer.Substring(current.Length).Split(Path.DirectorySeparatorChar)){current=Path.Combine(current,piece);if((File.GetAttributes(current)&FileAttributes.ReparsePoint)!=0)throw new IOException("Ссылка в пути обновления запрещена.");}
+        using(var hash=SHA256.Create())using(var input=File.OpenRead(installer))if(BitConverter.ToString(hash.ComputeHash(input)).Replace("-","").ToLowerInvariant()!=expected)throw new IOException("Файл обновления изменён. Установка остановлена.");
+        string parameters="--update --wait-for "+Process.GetCurrentProcess().Id+" --target \""+appRoot.TrimEnd(Path.DirectorySeparatorChar)+"\"";
+        Process.Start(new ProcessStartInfo(installer,parameters){UseShellExecute=false,CreateNoWindow=true,WindowStyle=ProcessWindowStyle.Hidden});
+    }
     private static string SessionUrl()
     {
         var data = new JavaScriptSerializer().DeserializeObject(File.ReadAllText(SessionFile)) as System.Collections.Generic.Dictionary<string, object>;

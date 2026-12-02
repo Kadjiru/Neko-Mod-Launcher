@@ -1,13 +1,16 @@
 import path from 'node:path';
 import { readZip } from './archive.mjs';
 import { NekoError, safeRelative, pathKey } from './files.mjs';
+import { additionalAdapters, mapAdditional } from './adapter-recipes.mjs';
 
 export const adapters = {
+  ...additionalAdapters,
   minecraft: { title: 'Minecraft · JAR', rootHint: 'Папка экземпляра Minecraft, где находится папка mods. Нужен уже установленный Fabric / Forge / NeoForge / Quilt.', prefix: 'mods/', accepts: '.jar,.zip', requirement: 'Установите нужный загрузчик отдельно. Версия и загрузчик должны совпадать с модом.' },
   stardew: { title: 'Stardew Valley · SMAPI', rootHint: 'Корневая папка Stardew Valley с уже установленным SMAPI.', prefix: 'Mods/', accepts: '.zip', requirement: 'Нужен SMAPI. Зависимости сторонних ZIP-модов проверяйте по странице автора.' },
   cyberpunk: { title: 'Cyberpunk 2077 · archive', rootHint: 'Корневая папка Cyberpunk 2077. Поддерживаются только обычные archive-моды.', prefix: 'archive/pc/mod/', accepts: '.archive,.zip', requirement: 'Только .archive. REDmod, redscript, CET и RED4ext требуют других адаптеров.' }
 };
 export function mapPackage(game, filename, data) {
+  if(additionalAdapters[game.adapter]) return mapAdditional(game,filename,data);
   const adapter = adapters[game.adapter];
   if (!adapter) throw new NekoError('Для этой игры пока доступен только поиск на сайтах.');
   filename = safeRelative(path.basename(filename));

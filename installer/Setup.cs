@@ -14,6 +14,22 @@ namespace Neko.Setup
         private static int Main(string[] args)
         {
             Application.EnableVisualStyles(); Application.SetCompatibleTextRenderingDefault(false);
+            if(args.Length>0)
+            {
+                try
+                {
+                    if(args.Length!=5||args[0]!="--update"||args[1]!="--wait-for"||args[3]!="--target")throw new IOException("Неизвестный режим обновления.");
+                    int parent;if(!Int32.TryParse(args[2],out parent))throw new IOException("Некорректный процесс обновления.");
+                    try{using(var process=Process.GetProcessById(parent))if(!process.WaitForExit(30000))throw new IOException("Neko ещё работает. Повторите обновление после завершения.");}catch(ArgumentException){}
+                    if(WindowsIntegration.IsRunning())throw new IOException("Neko ещё запущена.");
+                    string root=InstallerCore.Target(args[4]);InstallerCore.ReadInstalled(root);
+                    bool desktop=File.Exists(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),"Neko Mod Launcher.lnk"));
+                    var manifest=Manifest;using(var payload=Payload)InstallerCore.Install(payload,manifest,root,null);
+                    WindowsIntegration.Register(root,manifest.version,desktop);
+                    Process.Start(new ProcessStartInfo(Path.Combine(root,"Neko.exe")){UseShellExecute=true});return 0;
+                }
+                catch(Exception e){MessageBox.Show(e.Message,"Neko — обновление остановлено",MessageBoxButtons.OK,MessageBoxIcon.Warning);return 1;}
+            }
             if (!Environment.Is64BitOperatingSystem) { MessageBox.Show("Для этой сборки нужна 64-разрядная Windows 10 или новее.", "Neko"); return 1; }
             Application.Run(new SetupWindow()); return 0;
         }
@@ -34,8 +50,10 @@ namespace Neko.Setup
         public SetupWindow()
         {
             Text = "Neko Mod Launcher — установка"; ClientSize = new Size(660, 465); FormBorderStyle = FormBorderStyle.FixedDialog; MaximizeBox = false; StartPosition = FormStartPosition.CenterScreen;
+            Icon=Icon.ExtractAssociatedIcon(Assembly.GetExecutingAssembly().Location);
             BackColor = Color.FromArgb(21, 21, 29); ForeColor = Color.FromArgb(230, 225, 238); Font = new Font("Segoe UI", 10);
             Controls.Add(new Label { Text = "neko.", Location = new Point(31, 23), Size = new Size(250, 62), Font = new Font("Segoe UI", 35, FontStyle.Bold), ForeColor = accent });
+            Controls.Add(new PictureBox { Image = new Icon(Icon,64,64).ToBitmap(), Location = new Point(555,28), Size = new Size(64,64), SizeMode = PictureBoxSizeMode.Zoom });
             Controls.Add(new Label { Text = "MOD LAUNCHER  /  WINDOWS x64", Location = new Point(35, 87), AutoSize = true, ForeColor = Color.FromArgb(140, 127, 158), Font = new Font("Segoe UI", 8) });
             Controls.Add(new Label { Text = "Новая игра. Твоя версия.", Location = new Point(32, 126), Size = new Size(590, 32), Font = new Font("Segoe UI", 17, FontStyle.Bold) });
             Controls.Add(new Label { Text = "Установщик включает приложение и Node.js.\nДополнительная загрузка зависимостей не требуется.", Location = new Point(34, 169), Size = new Size(590, 47), ForeColor = Color.FromArgb(166, 155, 180) });

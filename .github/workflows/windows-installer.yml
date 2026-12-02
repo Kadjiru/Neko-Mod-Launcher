@@ -14,13 +14,23 @@ jobs:
   build:
     runs-on: windows-latest
     timeout-minutes: 15
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '24.22.3'
       - name: Test mod transactions
         run: node --test tests/*.test.mjs
+      - name: Read version
+        id: version
+        shell: pwsh
+        run: |
+          $version = (Get-Content -Raw package.json | ConvertFrom-Json).version
+          "version=$version" >> $env:GITHUB_OUTPUT
       - name: Build self-contained installer
         shell: pwsh
         run: ./scripts/build-installer.ps1
@@ -34,11 +44,42 @@ jobs:
           $checkRoot = Join-Path $env:GITHUB_WORKSPACE ('.installer-tests\' + [Guid]::NewGuid().ToString('N'))
           & .\.build\InstallerCoreChecks.exe $checkRoot $build.payload $build.manifest $build.setup
           if ($LASTEXITCODE -ne 0) { throw 'Installer checks failed.' }
+          node scripts/check-native.mjs (Join-Path (Split-Path -Parent $build.manifest) 'payload')
+          if ($LASTEXITCODE -ne 0) { throw 'Windows credential checks failed.' }
+      - name: Diagnose public API connectivity
+        run: node scripts/provider-smoke.mjs
       - uses: actions/upload-artifact@v4
         with:
           name: Neko-Mod-Launcher-Windows-x64
           path: |
             dist/*-Setup-*-x64.exe
             dist/*-Setup-*-x64.exe.sha256
+            dist/update.json
           if-no-files-found: error
           retention-days: 14
+
+  publish:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/feature/windows-installer'
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: Neko-Mod-Launcher-Windows-x64
+          path: release
+      - name: Publish direct Windows installer
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APP_VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          gh release create "v${APP_VERSION}-alpha.${GITHUB_RUN_NUMBER}" \
+            release/*-Setup-*-x64.exe release/*-Setup-*-x64.exe.sha256 release/update.json \
+            --target "$GITHUB_SHA" --prerelease \
+            --title "Neko Mod Launcher ${APP_VERSION} · Windows" \
+            --notes-file .github/RELEASE_NOTES.md
