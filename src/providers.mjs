@@ -36,6 +36,10 @@ export class ProviderService {
     const params=new URLSearchParams({api_key:key,name:game.name,_limit:'20'});
     const data=await requestJson(`https://api.mod.io/v1/games?${params}`,{hosts:['api.mod.io'],cacheMs:3600000});return data.data?.find(g=>norm(g.name)===norm(game.name))?.id;
   }
+  async spacedockGame(game){
+    const games=await requestJson(`${SD}/api/games`,{hosts:['spacedock.info'],cacheMs:3600000});
+    return games.find(g=>norm(g.name)===norm(game.name))?.id;
+  }
   async search(game,{query='',source='all',version='',loader='',offset=0,sort='downloads'}={}){
     query=String(query).slice(0,180);offset=Math.max(0,Math.min(10000,Number(offset)||0));
     const wanted=source==='all'?liveProviders:[source];const statuses=[],mods=[];
@@ -72,10 +76,10 @@ export class ProviderService {
       return {total:data._aMetadata?._nRecordCount,more:!data._aMetadata?._bIsComplete,mods:(data._aRecords||[]).filter(m=>!m._bIsObsolete&&m._aGame?._idRow===gameId).map(m=>{const image=m._aPreviewMedia?._aImages?.[0];return card(source,m._idRow,m._sName,m._aRootCategory?._sName,{author:m._aSubmitter?._sName,icon:image?`${image._sBaseUrl}/${image._sFile220||image._sFile}`:m._aGame?._sIconUrl,url:m._sProfileUrl,categories:[m._aRootCategory?._sName].filter(Boolean)});})};
     }
     if(source==='spacedock'){
-      if(game.id!=='ksp')return null;
-      const url=query?`${SD}/api/search/mod?${new URLSearchParams({query,page:String(page)})}`:`${SD}/api/browse?${new URLSearchParams({game_id:'1',page:String(page),count:'24',orderby:'updated',order:'desc'})}`;
+      const gameId=await this.spacedockGame(game);if(!gameId)return null;
+      const url=query?`${SD}/api/search/mod?${new URLSearchParams({query,page:String(page)})}`:`${SD}/api/browse?${new URLSearchParams({game_id:String(gameId),page:String(page),count:'24',orderby:'updated',order:'desc'})}`;
       const data=await requestJson(url,{hosts:['spacedock.info']});const list=Array.isArray(data)?data:data.result||[];
-      return {total:data.count||list.length,more:data.pages?page<data.pages:list.length>=24,mods:list.map(m=>card(source,m.id,m.name,m.short_description,{author:m.author,downloads:m.downloads,icon:m.background?.startsWith('/')?SD+m.background:m.background,url:`${SD}/mod/${m.id}`}))};
+      return {total:data.total??list.length,more:data.pages?page<data.pages:list.length>=24,mods:list.filter(m=>String(m.game_id)===String(gameId)).map(m=>card(source,m.id,m.name,m.short_description,{author:m.author,downloads:m.downloads,icon:m.background?.startsWith('/')?SD+m.background:m.background,url:`${SD}/mod/${m.id}`}))};
     }
     if(source==='nexus'){
       const filter={...(game.nexus?{gameDomainName:[{op:'EQUALS',value:game.nexus}]}:{gameName:[{op:'EQUALS',value:game.name}]}),...(query?{nameStemmed:[{op:'WILDCARD',value:`*${query}*`}]}:{})};

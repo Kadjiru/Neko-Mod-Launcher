@@ -174,3 +174,9 @@ test('Thunderstore uses the current paginated API and GameBanana sends name-filt
   };
   try{const service=new ProviderService({get:async()=>''});const ts=await service.search({id:'neko-test',name:'Neko Test',community:'neko-test'},{source:'thunderstore'});assert.equal(ts.mods[0].id,'Cat/Soft_Plugin');assert.equal(ts.more,true);const gb=await service.search({id:'neko-test',name:'Neko Test'},{source:'gamebanana',query:'flower'});assert.equal(gb.mods[0].id,'77771');}finally{globalThis.fetch=previous;}
 });
+
+test('SpaceDock discovers game IDs instead of relying on documentation example IDs',async()=>{
+  const previous=globalThis.fetch;
+  globalThis.fetch=async value=>{const u=new URL(value);if(u.pathname==='/api/games')return Response.json([{id:3102,name:'Kerbal Space Program'}]);if(u.pathname==='/api/search/mod')return Response.json([{id:1,game_id:3102,name:'Rocket'},{id:2,game_id:9,name:'Other Game'}]);assert.equal(u.searchParams.get('game_id'),'3102');return Response.json({total:100,count:24,pages:5,result:[{id:1,game_id:3102,name:'Rocket'}]});};
+  try{const p=new ProviderService({get:async()=>''}),game={id:'ksp',name:'Kerbal Space Program'};const a=await p.search(game,{source:'spacedock'});assert.equal(a.total,100);assert.equal(a.mods.length,1);const b=await p.search(game,{source:'spacedock',query:'Rocket'});assert.equal(b.mods.length,1);}finally{globalThis.fetch=previous;}
+});
